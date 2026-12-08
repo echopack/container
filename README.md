@@ -58,14 +58,16 @@ Factories take a `Container`. Packs take a `Builder`. A factory cannot `bind`.
 
 ## Install
 
+From your project directory:
+
 ```bash
-epm add --path /path/to/container
+epm add echopack/container
 ```
 
-Or from git once this repo is published:
+Working on container itself next to your app? Depend on the checkout instead:
 
 ```bash
-epm add echolibs/container --git https://github.com/echolibs/container --range ^0.1
+epm add --path /path/to/container
 ```
 
 ## Lifetimes
