@@ -1,118 +1,128 @@
 namespace container;
 
+use std::thread;
+
 /**
- * One row in the catalog: the service slot, typed metadata, and `view<I>` factories.
+ * One row in the catalog: how its service is made and how long it lives, typed metadata, and
+ * `view<I>` factories.
  *
- * Non-generic so `with<M>` can walk every row without knowing `T`.
+ * Non-generic. The service travels as `erased` (a `Box<T>`), so binding a type mints no code of
+ * its own beyond that box and the closure that fills it.
  */
 #[atomic]
 internal class Cell
 {
-    private type_id $id;
-    private erased $slot;
-    private function<void(Container)>? $warmer;
-    private function<void()>? $release;
-    private function<void(Container)>? $prober;
+    internal const type_id $id;
+    private function<erased(Container)>? $make;
+    private thread::mutex<erased?> $cached;
+    private Life? $life;
     private map<type_id, erased> $meta;
     private map<type_id, erased> $views;
 
-    private constructor(type_id $id)
+    internal constructor(type_id $id)
     {
         $this->id = $id;
-        // overwritten by setSlot; constructors must assign every field
-        $this->slot = erased::from(Slot<bool>(put: false));
-        $this->warmer = null;
-        $this->release = null;
-        $this->prober = null;
+        $this->make = null;
+        $this->cached = thread::mutex<erased?>(null);
+        $this->life = null;
         $this->meta = map<type_id, erased>();
         $this->views = map<type_id, erased>();
     }
 
     /**
-     * A row whose slot and warmer always come from the same `Slot<T>`.
+     * Make the service with `$make`, as often as `$life` says. Meta and views stay on this row.
      */
-    internal static function hold<T>(type_id $id, Slot<T> $slot) : Cell
+    internal function set(function<erased(Container)> $make, Life $life) : void
     {
-        Cell $cell = Cell($id);
-        $cell->setSlot<T>($slot);
-        return $cell;
+        $this->make = $make;
+        $this->store(null);
+        $this->life = $life;
     }
 
     /**
-     * Swap the service slot in place. Meta and views stay on this row.
+     * Answer with `$value`, built already. `drop` does not release it.
      */
-    public function setSlot<T>(Slot<T> $slot) : void
+    internal function set(put: erased $value) : void
     {
-        $this->slot = erased::from($slot);
-        $this->warmer = $slot->warmer($this->id);
-        Slot<T> $held = $slot;
-        $this->release = function() : void {
-            $held->release();
-        };
-        $this->prober = function(Container $ask) : void {
-            T $made = $ask->get<T>();
-        };
+        $this->make = null;
+        $this->store($value);
+        $this->life = null;
     }
 
     /**
-     * Build this row on `$ask` the way a `get` would.
+     * The stored value, or run the factory for this row's lifetime.
+     */
+    internal function resolve(Container $ask) : erased
+    {
+        Life $life = guard $this->life else {
+            erased $value = guard $this->peek();
+            return $value;
+        };
+
+        if ($life == Life::scope) {
+            $ask->scoping($this->id);
+            erased $hit = guard $ask->recall($this->id) else {
+                erased $made = $this->run($ask, $life);
+                $ask->remember($this->id, $made);
+                return $made;
+            };
+            return $hit;
+        }
+
+        if ($life == Life::each) {
+            return $this->run($ask, $life);
+        }
+
+        return $this->once($ask);
+    }
+
+    /**
+     * The value this row holds now: a stored one, or a `once` the factory already built.
+     */
+    internal const function peek() : erased?
+    {
+        thread::locked<erased?> $held = $this->cached->lock();
+        return $held->value;
+    }
+
+    /**
+     * Build this row on `$ask` the way a `get` would, overlays included.
      */
     internal function probe(Container $ask) : void
     {
-        function<void(Container)> $run = guard $this->prober else {
-            return;
-        };
-        $run($ask);
+        $ask->resolve($this->id);
     }
 
     /**
-     * Construct this row if it is a lazy `once`.
+     * Construct this row if it is a `once` that has not run. Goes through `$ask`, so a row that
+     * `$ask` overlays is not built.
      */
-    public function warm(Container $ask) : void
+    internal function warm(Container $ask) : void
     {
-        function<void(Container)> $run = guard $this->warmer else {
+        Life $life = guard $this->life else {
             return;
         };
-        $run($ask);
+        if ($life == Life::once && $this->peek() == null) {
+            $ask->resolve($this->id);
+        }
     }
 
     /**
-     * Drop the `once` cache on this row.
+     * Drop the `once` cache on this row. A stored value is left in place.
      */
     internal function releaseOnce() : void
     {
-        function<void()> $run = guard $this->release else {
+        if ($this->make == null) {
             return;
-        };
-        $run();
-    }
-
-    /**
-     * Resolve this row as `T`. `T` must be the type the slot was built for.
-     */
-    public function read<T>(Container $ask) : T
-    {
-        unsafe {
-            Slot<T> $slot = assume<Slot<T>>($this->slot);
-            return $slot->read($ask, $this->id);
         }
-    }
 
-    /**
-     * The cached value of this row as `T`, or `null` when the factory has not run.
-     */
-    internal function peek<T>() : T?
-    {
-        unsafe {
-            Slot<T> $slot = assume<Slot<T>>($this->slot);
-            return $slot->peek();
-        }
+        $this->store(null);
     }
 
     /**
      * Store `$value` under `type_id<M>()`. A second write of the same `M` replaces.
      */
-    public function setMeta<M>(M $value) : void
+    internal function setMeta<M>(M $value) : void
     {
         $this->meta[type_id<M>()] = erased::from(Box<M>($value));
     }
@@ -120,7 +130,7 @@ internal class Cell
     /**
      * The metadata of type `M`. Missing stops the program.
      */
-    public function meta<M>() : M
+    internal function meta<M>() : M
     {
         type_id $id = type_id<M>();
         if (!$this->meta->has($id)) {
@@ -137,7 +147,7 @@ internal class Cell
     /**
      * The metadata of type `M`, or `null`.
      */
-    public function findMeta<M>() : M?
+    internal function findMeta<M>() : M?
     {
         if (!$this->hasMeta<M>()) {
             return null;
@@ -149,7 +159,7 @@ internal class Cell
     /**
      * Whether this row has metadata of type `M`.
      */
-    public const function hasMeta<M>() : bool
+    internal const function hasMeta<M>() : bool
     {
         return $this->meta->has(type_id<M>());
     }
@@ -157,15 +167,15 @@ internal class Cell
     /**
      * A factory that answers `fetch<I>()` for a type this row was not bound as.
      */
-    public function setView<I>(function<I(Container)> $make) : void
+    internal function setView<I>(function<I(Container)> $make) : void
     {
         $this->views[type_id<I>()] = erased::from(Forward<I>($make));
     }
 
     /**
-     * Resolve this row as `I`: the native binding when `I` is the slot type, otherwise a view.
+     * Resolve this row as `I`: the native binding when `I` is the bound type, otherwise a view.
      */
-    public function fetch<I>(Container $ask) : I
+    internal function fetch<I>(Container $ask) : I
     {
         type_id $id = type_id<I>();
         if ($this->id == $id) {
@@ -181,5 +191,42 @@ internal class Cell
             Forward<I> $fwd = assume<Forward<I>>($held);
             return $fwd->read($ask);
         }
+    }
+
+    /**
+     * The `once` value, built on first ask. The row's lock is held while the factory runs, so
+     * threads that ask at the same moment wait for the one build. The cycle check runs before
+     * the lock, so a binding that asks for itself dies instead of waiting on its own lock.
+     */
+    private function once(Container $ask) : erased
+    {
+        $ask->entering($this->id, Life::once);
+        thread::locked<erased?> $held = $this->cached->lock();
+        erased? $seen = $held->value;
+        erased $hit = guard $seen else {
+            function<erased(Container)> $make = guard $this->make;
+            erased $made = $make($ask);
+            $held->value = $made;
+            $ask->noteOnce($this->id);
+            $ask->leaving($this->id);
+            return $made;
+        };
+        $ask->leaving($this->id);
+        return $hit;
+    }
+
+    private function store(erased? $value) : void
+    {
+        thread::locked<erased?> $held = $this->cached->lock();
+        $held->value = $value;
+    }
+
+    private function run(Container $ask, Life $life) : erased
+    {
+        $ask->entering($this->id, $life);
+        function<erased(Container)> $make = guard $this->make;
+        erased $made = $make($ask);
+        $ask->leaving($this->id);
+        return $made;
     }
 }

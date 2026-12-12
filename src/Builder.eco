@@ -21,9 +21,9 @@ public class Builder
      */
     public function bind<T>(once: function<T()> $make) : Entry<T>
     {
-        return $this->bind<T>(once: function(Container $c) : T {
-            return $make();
-        });
+        return Entry<T>($this, $this->place(type_id<T>(), function(Container $c) : erased {
+            return Box<T>::hold($make());
+        }, Life::once, unique: true));
     }
 
     /**
@@ -31,7 +31,7 @@ public class Builder
      */
     public function bind<T>(once: function<T(Container)> $make) : Entry<T>
     {
-        return $this->place<T>(Slot<T>($make, Life::once), unique: true);
+        return Entry<T>($this, $this->place(type_id<T>(), Box<T>::wrap($make), Life::once, unique: true));
     }
 
     /**
@@ -39,9 +39,9 @@ public class Builder
      */
     public function bind<T>(each: function<T()> $make) : Entry<T>
     {
-        return $this->bind<T>(each: function(Container $c) : T {
-            return $make();
-        });
+        return Entry<T>($this, $this->place(type_id<T>(), function(Container $c) : erased {
+            return Box<T>::hold($make());
+        }, Life::each, unique: true));
     }
 
     /**
@@ -49,7 +49,7 @@ public class Builder
      */
     public function bind<T>(each: function<T(Container)> $make) : Entry<T>
     {
-        return $this->place<T>(Slot<T>($make, Life::each), unique: true);
+        return Entry<T>($this, $this->place(type_id<T>(), Box<T>::wrap($make), Life::each, unique: true));
     }
 
     /**
@@ -57,9 +57,9 @@ public class Builder
      */
     public function bind<T>(scope: function<T()> $make) : Entry<T>
     {
-        return $this->bind<T>(scope: function(Container $c) : T {
-            return $make();
-        });
+        return Entry<T>($this, $this->place(type_id<T>(), function(Container $c) : erased {
+            return Box<T>::hold($make());
+        }, Life::scope, unique: true));
     }
 
     /**
@@ -67,7 +67,7 @@ public class Builder
      */
     public function bind<T>(scope: function<T(Container)> $make) : Entry<T>
     {
-        return $this->place<T>(Slot<T>($make, Life::scope), unique: true);
+        return Entry<T>($this, $this->place(type_id<T>(), Box<T>::wrap($make), Life::scope, unique: true));
     }
 
     /**
@@ -76,7 +76,7 @@ public class Builder
      */
     public function bind<T>(put: construct T $value) : Entry<T>
     {
-        return $this->place<T>(Slot<T>(put: $value), unique: true);
+        return Entry<T>($this, $this->place(type_id<T>(), put: Box<T>::hold($value), unique: true));
     }
 
     /**
@@ -86,7 +86,7 @@ public class Builder
      */
     public function param<T>(construct T $value) : Entry<T>
     {
-        return $this->bind<T>(put: $value);
+        return Entry<T>($this, $this->place(type_id<T>(), put: Box<T>::hold($value), unique: true));
     }
 
     /**
@@ -94,9 +94,9 @@ public class Builder
      */
     public function replace<T>(once: function<T()> $make) : Entry<T>
     {
-        return $this->replace<T>(once: function(Container $c) : T {
-            return $make();
-        });
+        return Entry<T>($this, $this->place(type_id<T>(), function(Container $c) : erased {
+            return Box<T>::hold($make());
+        }, Life::once, unique: false));
     }
 
     /**
@@ -104,7 +104,7 @@ public class Builder
      */
     public function replace<T>(once: function<T(Container)> $make) : Entry<T>
     {
-        return $this->place<T>(Slot<T>($make, Life::once), unique: false);
+        return Entry<T>($this, $this->place(type_id<T>(), Box<T>::wrap($make), Life::once, unique: false));
     }
 
     /**
@@ -112,9 +112,9 @@ public class Builder
      */
     public function replace<T>(each: function<T()> $make) : Entry<T>
     {
-        return $this->replace<T>(each: function(Container $c) : T {
-            return $make();
-        });
+        return Entry<T>($this, $this->place(type_id<T>(), function(Container $c) : erased {
+            return Box<T>::hold($make());
+        }, Life::each, unique: false));
     }
 
     /**
@@ -122,7 +122,7 @@ public class Builder
      */
     public function replace<T>(each: function<T(Container)> $make) : Entry<T>
     {
-        return $this->place<T>(Slot<T>($make, Life::each), unique: false);
+        return Entry<T>($this, $this->place(type_id<T>(), Box<T>::wrap($make), Life::each, unique: false));
     }
 
     /**
@@ -130,9 +130,9 @@ public class Builder
      */
     public function replace<T>(scope: function<T()> $make) : Entry<T>
     {
-        return $this->replace<T>(scope: function(Container $c) : T {
-            return $make();
-        });
+        return Entry<T>($this, $this->place(type_id<T>(), function(Container $c) : erased {
+            return Box<T>::hold($make());
+        }, Life::scope, unique: false));
     }
 
     /**
@@ -140,7 +140,7 @@ public class Builder
      */
     public function replace<T>(scope: function<T(Container)> $make) : Entry<T>
     {
-        return $this->place<T>(Slot<T>($make, Life::scope), unique: false);
+        return Entry<T>($this, $this->place(type_id<T>(), Box<T>::wrap($make), Life::scope, unique: false));
     }
 
     /**
@@ -149,7 +149,7 @@ public class Builder
      */
     public function replace<T>(put: construct T $value) : Entry<T>
     {
-        return $this->place<T>(Slot<T>(put: $value), unique: false);
+        return Entry<T>($this, $this->place(type_id<T>(), put: Box<T>::hold($value), unique: false));
     }
 
     /**
@@ -158,9 +158,10 @@ public class Builder
      */
     public function alias<I, C>() : Entry<I>
     {
-        return $this->bind<I>(each: function(Container $c) : I {
-            return $c->get<C>();
-        });
+        return Entry<I>($this, $this->place(type_id<I>(), function(Container $c) : erased {
+            I $as = $c->get<C>();
+            return Box<I>::hold($as);
+        }, Life::each, unique: true));
     }
 
     /**
@@ -236,10 +237,10 @@ public class Builder
             die('container: missing binding');
         }
 
-        T $hit = guard $this->core->get($id)->peek<T>() else {
+        erased $hit = guard $this->core->get($id)->peek() else {
             die('container: missing value');
         };
-        return $hit;
+        return Box<T>::open($hit);
     }
 
     /**
@@ -253,7 +254,10 @@ public class Builder
             return null;
         }
 
-        return $this->core->get($id)->peek<T>();
+        erased $hit = guard $this->core->get($id)->peek() else {
+            return null;
+        };
+        return Box<T>::open($hit);
     }
 
     /**
@@ -286,26 +290,44 @@ public class Builder
         $this->core->touch();
     }
 
-    private function place<T>(Slot<T> $slot, unique: bool $unique) : Entry<T>
+    /**
+     * The row for `$id`, created or reused: a factory and its lifetime go on it. `unique` dies
+     * on an existing row outside overlay mode; otherwise (`replace`) a missing row dies.
+     */
+    private function place(type_id $id, function<erased(Container)> $make, Life $life, unique: bool $unique) : Cell
+    {
+        Cell $cell = $this->row($id, $unique);
+        $cell->set($make, $life);
+        return $cell;
+    }
+
+    /**
+     * The row for `$id`, holding `$value`. Same rules as the factory form.
+     */
+    private function place(type_id $id, put: erased $value, unique: bool $unique) : Cell
+    {
+        Cell $cell = $this->row($id, $unique);
+        $cell->set(put: $value);
+        return $cell;
+    }
+
+    private function row(type_id $id, bool $unique) : Cell
     {
         $this->touch();
-        type_id $id = type_id<T>();
         if ($this->core->has($id)) {
             if ($unique && !$this->core->overlaying()) {
                 die('container: duplicate');
             }
 
-            Cell $cell = $this->core->get($id);
-            $cell->setSlot<T>($slot);
-            return Entry<T>($this, $cell);
+            return $this->core->get($id);
         }
 
         if (!$unique) {
             die('container: replace');
         }
 
-        Cell $cell = Cell::hold<T>($id, $slot);
+        Cell $cell = Cell($id);
         $this->core->set($id, $cell);
-        return Entry<T>($this, $cell);
+        return $cell;
     }
 }

@@ -51,15 +51,23 @@ public class Container
      */
     public function get<T>() : T
     {
-        T $over = guard $this->overlayOf<T>() else {
-            type_id $id = type_id<T>();
+        return Box<T>::open($this->resolve(type_id<T>()));
+    }
+
+    /**
+     * The service bound as `$id`, boxed: an overlay here or on a parent first, then the catalog.
+     * Missing or a cycle stops the program.
+     */
+    internal function resolve(type_id $id) : erased
+    {
+        erased $over = guard $this->overlayOf($id) else {
             if (!$this->core->has($id)) {
                 string $name = $this->core->nameOf($id);
                 die(Trace::describe($this->chain(), "nothing binds {$name}"));
             }
 
             Cell $cell = $this->core->get($id);
-            return $cell->read<T>($this);
+            return $cell->resolve($this);
         };
 
         return $over;
@@ -120,7 +128,7 @@ public class Container
     public function put<T>(construct T $value) : void
     {
         type_id $id = type_id<T>();
-        $this->overlay[$id] = erased::from(Box<T>($value));
+        $this->overlay[$id] = Box<T>::hold($value);
         $this->born[] = $id;
     }
 
@@ -180,25 +188,23 @@ public class Container
     }
 
     /**
-     * The scoped value of type `T` on this ask, or `null`.
+     * The scoped value bound as `$id` on this ask, or `null`.
      */
-    internal function recall<T>() : T?
+    internal function recall(type_id $id) : erased?
     {
-        type_id $id = type_id<T>();
         if (!$this->scoped->has($id)) {
             return null;
         }
 
-        return $this->unbox<T>($this->scoped->get($id));
+        return $this->scoped->get($id);
     }
 
     /**
-     * Cache `$value` as the scoped instance of `T` on this ask.
+     * Cache `$value` as the scoped instance bound as `$id` on this ask.
      */
-    internal function remember<T>(T $value) : void
+    internal function remember(type_id $id, erased $value) : void
     {
-        type_id $id = type_id<T>();
-        $this->scoped[$id] = erased::from(Box<T>($value));
+        $this->scoped[$id] = $value;
         $this->born[] = $id;
     }
 
@@ -264,18 +270,17 @@ public class Container
         $this->core->noteOnce($this->core->get($id));
     }
 
-    private function overlayOf<T>() : T?
+    private function overlayOf(type_id $id) : erased?
     {
-        type_id $id = type_id<T>();
         if ($this->overlay->has($id)) {
-            return $this->unbox<T>($this->overlay->get($id));
+            return $this->overlay->get($id);
         }
 
         Container $parent = guard $this->parent else {
             return null;
         };
 
-        return $parent->overlayOf<T>();
+        return $parent->overlayOf($id);
     }
 
     private const function hasOverlay(type_id $id) : bool
@@ -289,13 +294,5 @@ public class Container
         };
 
         return $parent->hasOverlay($id);
-    }
-
-    private function unbox<T>(erased $held) : T
-    {
-        unsafe {
-            Box<T> $box = assume<Box<T>>($held);
-            return $box->value;
-        }
     }
 }

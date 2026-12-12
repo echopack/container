@@ -1,7 +1,8 @@
 namespace container;
 
 /**
- * An owning box so a struct can sit in `erased`.
+ * An owning box so any value, a struct included, can sit in `erased`. The only per-type storage
+ * class; rows themselves are not generic.
  */
 #[atomic]
 internal class Box<T>
@@ -11,5 +12,34 @@ internal class Box<T>
     public constructor(T $value)
     {
         $this->value = $value;
+    }
+
+    /**
+     * `$value` boxed and erased.
+     */
+    internal static function hold(T $value) : erased
+    {
+        return erased::from(Box<T>($value));
+    }
+
+    /**
+     * The value `$held` boxes. `$held` must have come from `hold` with this `T`.
+     */
+    internal static function open(erased $held) : T
+    {
+        unsafe {
+            Box<T> $box = assume<Box<T>>($held);
+            return $box->value;
+        }
+    }
+
+    /**
+     * `$make` as a factory of erased values.
+     */
+    internal static function wrap(function<T(Container)> $make) : function<erased(Container)>
+    {
+        return function(Container $c) : erased {
+            return Box<T>::hold($make($c));
+        };
     }
 }

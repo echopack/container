@@ -69,3 +69,34 @@ test children_on_many_threads
 
     assert($tally->sum->load() == 16000, 'every ask resolved its own scope');
 }
+
+test lazy_once_builds_once_across_threads
+{
+    Builder $b = Builder();
+    ThreadsTally $built = ThreadsTally();
+    $b->bind<ThreadsShared>(once: function[$built]() : ThreadsShared {
+        $built->sum->add(1);
+        // widen the window so every thread asks while the first build runs
+        thread::sleep(20);
+        return ThreadsShared(7);
+    });
+    Container $root = $b->seal();
+    ThreadsTally $seen = ThreadsTally();
+
+    array<thread::handle> $workers = array<thread::handle>();
+    for ($t = 0; $t < 8; $t++) {
+        thread::handle $h = guard thread::spawn(function[$root, $seen]() : void {
+            Container $ask = $root->child();
+            ThreadsShared $s = $ask->get<ThreadsShared>();
+            $seen->sum->add($s->n as int64);
+            $ask->drop();
+        });
+        $workers[] = mv $h;
+    }
+    foreach ($workers as &$h) {
+        $h->join();
+    }
+
+    assert($built->sum->load() == 1, 'the factory ran once');
+    assert($seen->sum->load() == 56, 'every thread got the value');
+}
