@@ -44,3 +44,36 @@ test has_and_find
     };
     assert($found->n == 7, 'find hit');
 }
+
+test builder_find_missing_is_null
+{
+    Builder $b = Builder();
+    FindOther? $missing = $b->find<FindOther>();
+    assert($missing == null, 'nothing bound');
+}
+
+test builder_find_unbuilt_once_is_null
+{
+    Builder $b = Builder();
+    $b->bind<FindNote>(once: function() : FindNote {
+        return FindNote(3);
+    });
+    FindNote? $early = $b->find<FindNote>();
+    assert($early == null, 'not built yet');
+
+    Container $c = $b->seal(warm: true);
+    FindNote $built = guard $b->find<FindNote>() else {
+        die('warmed once should be there');
+    };
+    assert($built->n == 3, 'built once');
+}
+
+test builder_find_put_row
+{
+    Builder $b = Builder();
+    $b->bind<FindNote>(put: 5);
+    FindNote $found = guard $b->find<FindNote>() else {
+        die('put should be there');
+    };
+    assert($found->n == 5, 'put value');
+}

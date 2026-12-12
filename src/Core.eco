@@ -1,5 +1,7 @@
 namespace container;
 
+use std::thread;
+
 /**
  * The frozen cell map shared by a `Builder` and every `Container` sealed from it.
  */
@@ -9,7 +11,7 @@ internal class Core
     private ordered_map<type_id, Cell> $cells;
     private bool $sealed;
     private int32 $overlaying;
-    private array<Cell> $onceBorn;
+    private thread::mutex<array<Cell>> $onceBorn;
     private map<type_id, string> $names;
 
     public constructor()
@@ -17,7 +19,7 @@ internal class Core
         $this->cells = ordered_map<type_id, Cell>();
         $this->sealed = false;
         $this->overlaying = 0;
-        $this->onceBorn = array<Cell>();
+        $this->onceBorn = thread::mutex<array<Cell>>(array<Cell>());
         $this->names = map<type_id, string>();
     }
 
@@ -96,7 +98,7 @@ internal class Core
     }
 
     /**
-     * Remember `$cell` as a `once` construction, for reverse `drop`.
+     * Name `$id` for traces.
      */
     internal function name(type_id $id, const string& $name) : void
     {
@@ -112,9 +114,14 @@ internal class Core
         return $this->names->get($id);
     }
 
+    /**
+     * Remember `$cell` as a `once` construction, for reverse `drop`. Children on several threads
+     * build `once` rows at once, so the list sits behind a lock.
+     */
     internal function noteOnce(Cell $cell) : void
     {
-        $this->onceBorn[] = $cell;
+        thread::locked<array<Cell>> $held = $this->onceBorn->lock();
+        $held->value->push($cell);
     }
 
     /**
@@ -122,11 +129,15 @@ internal class Core
      */
     internal function dropOnce() : void
     {
-        array<Cell> $born = $this->onceBorn;
+        array<Cell> $born = array<Cell>();
+        {
+            thread::locked<array<Cell>> $held = $this->onceBorn->lock();
+            $born = $held->value;
+            $held->value->clear();
+        }
         int32 $n = $born->count();
         for ($i = $n - 1; $i >= 0; $i--) {
             $born[$i]->releaseOnce();
         }
-        $this->onceBorn->clear();
     }
 }
